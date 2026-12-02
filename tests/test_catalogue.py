@@ -1,4 +1,4 @@
-"""The catalogue: common migrations and their safe rewrites, measured on 1M rows under write load.
+"""The catalogue: common migrations and their safe rewrites, measured on 3M rows under write load.
 
 Run `python tests/test_catalogue.py` to print the table in the README.
 """
@@ -19,7 +19,7 @@ from pg_lockcheck.check import Result, cluster, measure
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 # the subquery draws one random id, so the update uses the primary key; a bare random() scans every row
-WRITE = "update orders set total = total + 1 where id = (select 1 + (random() * 999999)::int)"
+WRITE = "update orders set total = total + 1 where id = (select 1 + (random() * 2999999)::int)"
 HOLD = "select count(*) from orders"  # a report query, still in its transaction when the migration starts
 
 # (migration file, a long transaction already open?, blocks writes?)
@@ -48,7 +48,7 @@ def pg_bin() -> Path:
 
 @contextlib.contextmanager
 def base_server() -> Iterator[str]:
-    """A throwaway server holding the 1M-row `base` database that every case copies."""
+    """A throwaway server holding the 3M-row `base` database that every case copies."""
     with cluster(pg_bin()) as dsn:
         with psycopg.connect(dsn, autocommit=True) as conn:
             conn.execute("create database base")
@@ -67,13 +67,16 @@ def server() -> Iterator[str]:
 def run_case(server: str, migration: str, hold: bool) -> Result:
     db = f"case{next(_ids)}"
     with psycopg.connect(server, autocommit=True) as conn:
-        conn.execute(f"create database {db} template base")  # a fresh 1M-row copy for every case
-    return measure(
-        server.replace("dbname=postgres", f"dbname={db}"),
-        (EXAMPLES / "migrations" / migration).read_text(),
-        WRITE,
-        hold_sql=HOLD if hold else None,
-    )
+        conn.execute(f"create database {db} template base")  # a fresh 3M-row copy for every case
+        try:
+            return measure(
+                server.replace("dbname=postgres", f"dbname={db}"),
+                (EXAMPLES / "migrations" / migration).read_text(),
+                WRITE,
+                hold_sql=HOLD if hold else None,
+            )
+        finally:
+            conn.execute(f"drop database {db} with (force)")
 
 
 @pytest.mark.parametrize(("migration", "hold", "blocks"), CASES)

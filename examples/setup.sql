@@ -6,4 +6,4 @@ create table orders (
   total numeric not null,
   created_at timestamptz not null default now()
 );
-insert into orders select i, 1 + i % 1000, i % 100, now() from generate_series(1, 1000000) i;
+insert into orders select i, 1 + i % 1000, i % 100, now() from generate_series(1, 3000000) i;

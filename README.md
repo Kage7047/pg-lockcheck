@@ -6,33 +6,33 @@ long any write sat waiting for a lock.
 
 ```bash
 pg-lockcheck migration.sql --setup examples/setup.sql \
-  --write "update orders set total = total + 1 where id = (select 1 + (random() * 999999)::int)"
+  --write "update orders set total = total + 1 where id = (select 1 + (random() * 2999999)::int)"
 ```
 
 ```json
-{ "migration_seconds": 0.444, "max_lock_wait_seconds": 0.0, "writes": 8334, "blocks_writes": false }
+{ "migration_seconds": 2.22, "max_lock_wait_seconds": 0.0, "writes": 8334, "blocks_writes": false }
 ```
 
 Exit code: 0 safe, 1 blocks writes, 2 the migration failed (for example on `lock_timeout`).
 
 ## What it measured
 
-`examples/setup.sql` creates an `orders` table of 1M rows. Four writers update random orders throughout. A
+`examples/setup.sql` creates an `orders` table of 3M rows. Four writers update random orders throughout. A
 migration "blocks writes" when any write waits on a lock for more than 0.1 s (`--max-lock-wait`).
 
 | migration | long transaction already open | longest lock wait for a write | migration took | verdict |
 |---|---|---|---|---|
-| `create index` | no | 0.65 s | 1.78 s | blocks writes |
-| `create index concurrently` | no | 0.00 s | 4.74 s | safe |
-| `add column ... default clock_timestamp()` | no | 3.88 s | 3.94 s | blocks writes: a volatile default rewrites the table |
-| `add column`, then `set default` | no | 0.00 s | 0.05 s | safe |
-| `add foreign key` | no | 0.23 s | 0.25 s | blocks writes while it validates |
-| `add foreign key ... not valid` + `validate`, **one transaction** | no | 0.28 s | 1.60 s | blocks writes |
-| `add foreign key ... not valid` + `validate`, **two transactions** | no | 0.00 s | 0.56 s | safe |
-| `add column` (no default) | no | 0.00 s | 0.01 s | safe |
-| `add column` (no default) | **yes** | 2.98 s | 3.01 s | blocks writes |
-| `set lock_timeout = '50ms'` + `add column` | **yes** | 0.05 s | 0.08 s | safe: the migration fails fast, retry later |
-| `alter column ... type bigint` | no | 3.04 s | 3.10 s | blocks writes: no safe one-step version |
+| `create index` | no | 2.73 s | 2.98 s | blocks writes |
+| `create index concurrently` | no | 0.00 s | 10.61 s | safe |
+| `add column ... default clock_timestamp()` | no | 16.76 s | 16.85 s | blocks writes: a volatile default rewrites the table |
+| `add column`, then `set default` | no | 0.00 s | 1.89 s | safe |
+| `add foreign key` | no | 0.77 s | 0.80 s | blocks writes while it validates |
+| `add foreign key ... not valid` + `validate`, **one transaction** | no | 0.83 s | 0.87 s | blocks writes |
+| `add foreign key ... not valid` + `validate`, **two transactions** | no | 0.00 s | 2.22 s | safe |
+| `add column` (no default) | no | 0.00 s | 1.31 s | safe |
+| `add column` (no default) | **yes** | 2.99 s | 3.01 s | blocks writes |
+| `set lock_timeout = '50ms'` + `add column` | **yes** | 0.04 s | 0.06 s | safe: the migration fails fast, retry later |
+| `alter column ... type bigint` | no | 15.80 s | 18.69 s | blocks writes: no safe one-step version |
 
 Two rows are what rule-based checks miss:
 
@@ -41,7 +41,7 @@ Two rows are what rule-based checks miss:
    held through the whole validation, and writes block anyway. A line `-- commit` in the migration file
    splits it into separate transactions, so you can measure both.
 2. **"Instant" is not instant if a long transaction is open.** `add column` without a default changes only
-   the catalog and takes 10 ms. But it needs an `ACCESS EXCLUSIVE` lock. If a report query or a `pg_dump`
+   the catalog and takes no lock wait at all on its own. But it needs an `ACCESS EXCLUSIVE` lock. If a report query or a `pg_dump`
    holds the table open, the `ALTER` waits for it, and every write queues behind the `ALTER`. A 3-second
    report became a 3-second write outage. `--hold "select count(*) from orders"` reproduces it, and
    `lock_timeout` is the fix: the migration fails in 50 ms instead, and you retry it.
@@ -55,8 +55,8 @@ Two rows are what rule-based checks miss:
 - With `--hold SQL`, a transaction runs that query first and stays open for `--hold-seconds`.
 - The server listens on a Unix socket only and is deleted afterwards.
 
-One trap found while building this: the first write statement used `where id = 1 + (random() * 999999)::int`.
-`random()` is volatile, so Postgres evaluated it per row and scanned all 1M rows for every "single-row"
+One trap found while building this: the first write statement used `where id = 1 + (random() * 2999999)::int`.
+`random()` is volatile, so Postgres evaluated it per row and scanned the whole table for every "single-row"
 update. Every migration then looked like it blocked. A scalar subquery draws one id and uses the index.
 
 ## Limits
@@ -65,13 +65,14 @@ update. Every migration then looked like it blocked. A scalar subquery draws one
   same `create index` blocks for milliseconds on 10k rows and for minutes on 100M. Generate data at
   production scale, or restore a sanitized copy.
 - It measures one migration on one table's writes. Reads blocked by `ACCESS EXCLUSIVE` are not sampled yet.
-- Tested on Postgres 16 and 17.
+- Tested on Postgres 16 and 17. The first CI run on 17 showed the scale point above: on a fast runner the
+  one-transaction foreign key validated 1M rows in 0.1 s, under the budget. The catalogue now uses 3M rows.
 
 ## Development
 
 ```bash
 uv venv && uv pip install -e ".[dev]"
-PG_LOCKCHECK_PG_BIN=/usr/lib/postgresql/16/bin pytest -v   # starts a real Postgres with 1M rows
+PG_LOCKCHECK_PG_BIN=/usr/lib/postgresql/16/bin pytest -v   # starts a real Postgres with 3M rows
 python tests/test_catalogue.py                             # prints the table above
 ruff check . && ruff format --check . && mypy
 ```
