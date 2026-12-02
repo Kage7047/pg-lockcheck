@@ -36,15 +36,19 @@ def main(argv: list[str] | None = None) -> int:
         with psycopg.connect(dsn, autocommit=True) as conn:
             conn.execute(args.setup.read_text())
             conn.execute("vacuum analyze")
-        result = measure(
-            dsn,
-            args.migration.read_text(),
-            args.write,
-            writers=args.writers,
-            hold_sql=args.hold,
-            hold_seconds=args.hold_seconds,
-            limit_seconds=args.max_lock_wait,
-        )
+        try:
+            result = measure(
+                dsn,
+                args.migration.read_text(),
+                args.write,
+                writers=args.writers,
+                hold_sql=args.hold,
+                hold_seconds=args.hold_seconds,
+                limit_seconds=args.max_lock_wait,
+            )
+        except RuntimeError as e:  # the check could not run as asked: no verdict, never "safe"
+            print(f"pg-lockcheck: {e}", file=sys.stderr)
+            return 2
     print(json.dumps({**dataclasses.asdict(result), "blocks_writes": result.blocks_writes}, indent=2))
     if result.migration_error:
         print(f"pg-lockcheck: the migration failed: {result.migration_error}", file=sys.stderr)

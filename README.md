@@ -13,7 +13,8 @@ pg-lockcheck migration.sql --setup examples/setup.sql \
 { "migration_seconds": 1.328, "max_lock_wait_seconds": 0.0, "writes": 15030, "blocks_writes": false }
 ```
 
-Exit code: 0 safe, 1 blocks writes, 2 the migration failed (for example on `lock_timeout`).
+Exit code: 0 safe, 1 blocks writes, 2 no verdict: the migration failed (for example on `lock_timeout`),
+the `--hold` query failed, or no write ever succeeded. A check that did not run is never reported as safe.
 
 ## What it measured
 
