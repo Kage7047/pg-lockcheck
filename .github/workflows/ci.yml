@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - run: uv venv && uv pip install -e ".[dev]"
+      - run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - run: ruff check --output-format github .
+      - run: ruff format --check .
+      - run: mypy
+
+  catalogue:
+    # every case runs a real migration on 1M rows under write load and measures lock waits
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "17"]
+    env:
+      PG_LOCKCHECK_PG_BIN: /usr/lib/postgresql/${{ matrix.postgres }}/bin
+    steps:
+      - uses: actions/checkout@v7
+      - name: Postgres ${{ matrix.postgres }} server binaries
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-${{ matrix.postgres }}
+          "$PG_LOCKCHECK_PG_BIN/postgres" --version
+      - uses: astral-sh/setup-uv@v10.3.3
+      - run: uv venv && uv pip install -e ".[dev]"
+      - run: .venv/bin/pytest -v
+      - name: measured table (same as the README)
+        run: .venv/bin/python tests/test_catalogue.py >> "$GITHUB_STEP_SUMMARY"
