@@ -99,6 +99,16 @@ def test_the_lock_queue_stall_lasts_as_long_as_the_open_transaction(server: str)
     assert result.max_lock_wait_seconds > 2.5  # the 3 s report query, plus the ALTER, decide how long writes wait
 
 
+def test_a_failed_hold_query_gives_no_verdict(server: str) -> None:
+    with pytest.raises(RuntimeError, match="hold query failed"):
+        measure(server, "select 1", "select 1", hold_sql="select * from no_such_table", settle_seconds=0.1)
+
+
+def test_a_broken_write_statement_gives_no_verdict(server: str) -> None:
+    with pytest.raises(RuntimeError, match="no write succeeded"):
+        measure(server, "select 1", "insert into no_such_table values (1)", settle_seconds=0.1)
+
+
 if __name__ == "__main__":
     with base_server() as dsn:
         print("| migration | long transaction open | longest lock wait for a write | migration took | verdict |")

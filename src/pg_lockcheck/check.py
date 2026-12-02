@@ -103,35 +103,47 @@ def measure(
                 lock_wait[0] = max(lock_wait[0], float(row[0]) if row else 0.0)
                 time.sleep(0.01)
 
+    hold_error: list[str] = []
+
     def holder(ready: threading.Event) -> None:
-        with psycopg.connect(dsn) as conn:  # one open transaction, committed when the block ends
-            conn.execute(hold_sql)  # type: ignore[arg-type]
+        try:
+            with psycopg.connect(dsn) as conn:  # one open transaction, committed when the block ends
+                conn.execute(hold_sql)  # type: ignore[arg-type]
+                ready.set()
+                time.sleep(hold_seconds)
+        except psycopg.Error as e:
+            hold_error.append(str(e).strip())
             ready.set()
-            time.sleep(hold_seconds)
 
     threads = [threading.Thread(target=writer) for _ in range(writers)] + [threading.Thread(target=sampler)]
     for t in threads:
         t.start()
-    time.sleep(settle_seconds)
-    if hold_sql:
-        ready = threading.Event()
-        threads.append(threading.Thread(target=holder, args=(ready,)))
-        threads[-1].start()
-        ready.wait(10)
-
-    error = None
-    started = time.monotonic()
     try:
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            for step in migration.split(f"\n{COMMIT}\n"):
-                conn.execute(step)
-    except psycopg.Error as e:
-        error = str(e).strip()
-    migration_seconds = time.monotonic() - started
-    time.sleep(settle_seconds)
-    stop.set()
-    for t in threads:
-        t.join()
+        time.sleep(settle_seconds)
+        if hold_sql:
+            ready = threading.Event()
+            threads.append(threading.Thread(target=holder, args=(ready,)))
+            threads[-1].start()
+            ready.wait(10)
+            if hold_error:  # without the open transaction the scenario did not happen: no verdict
+                raise RuntimeError(f"the hold query failed, so the migration was not run: {hold_error[0]}")
+
+        error = None
+        started = time.monotonic()
+        try:
+            with psycopg.connect(dsn, autocommit=True) as conn:
+                for step in migration.split(f"\n{COMMIT}\n"):
+                    conn.execute(step)
+        except psycopg.Error as e:
+            error = str(e).strip()
+        migration_seconds = time.monotonic() - started
+        time.sleep(settle_seconds)
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+    if not latencies:  # every write failed, before the migration too: the write statement is broken
+        raise RuntimeError(f"no write succeeded, so nothing was measured: {errors[0] if errors else 'no writes ran'}")
 
     return Result(
         migration_seconds=round(migration_seconds, 3),
