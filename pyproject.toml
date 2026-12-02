@@ -1,0 +1,47 @@
+[project]
+name = "pg-lockcheck"
+dynamic = ["version"]
+description = "Measure whether a Postgres migration blocks writes: run it on a throwaway server under write load and time every write, instead of guessing from rules."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+authors = [{ name = "Ilya Nesterenok" }]
+keywords = ["postgres", "migrations", "locks", "zero-downtime", "schema-changes"]
+dependencies = ["psycopg[binary]>=3.2"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3", "ruff>=0.8", "mypy>=1.13"]
+
+[project.urls]
+Source = "https://github.com/Kage7047/pg-lockcheck"
+
+[project.scripts]
+pg-lockcheck = "pg_lockcheck.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/pg_lockcheck/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pg_lockcheck"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S603", "S608"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src/pg_lockcheck"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
