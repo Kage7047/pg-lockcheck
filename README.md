@@ -47,6 +47,30 @@ Two rows are what rule-based checks miss:
    report became a 3-second write outage. `--hold "select count(*) from orders"` reproduces it, and
    `lock_timeout` is the fix: the migration fails in 50 ms instead, and you retry it.
 
+## On a real migration
+
+I ran it on a migration from [NudgeLink](https://nudgelink.co), the product I build. Migration 102 adds an
+assignee column to `leads`, with a foreign key and an index, in one Alembic transaction. It had already shipped.
+The setup is the real `leads` schema (dumped from a throwaway database migrated to the revision before) with
+1M synthetic rows, no production data. Four writers update random leads throughout
+([`examples/nudgelink/`](examples/nudgelink/)).
+
+| migration | longest lock wait for a write | migration took | verdict |
+|---|---|---|---|
+| as shipped: `add column` + `add foreign key` + `create index`, one transaction | 16.17 s | 16.19 s | blocks writes |
+| `add column` + FK `not valid`, then `validate`, then `create index concurrently` | 0.00 s | 44.43 s | safe |
+
+Three things the measurement showed that review of the migration did not:
+
+1. **`lock_timeout` did not help.** The migration set `lock_timeout = '20s'`, which sounds protective. It only
+   limits how long the migration waits to get a lock, not how long it holds one. The index build held it for 16 s.
+2. **The column lock is held until commit.** `add column` is instant on its own, but its `ACCESS EXCLUSIVE` lock
+   lasts until the transaction ends, so in one transaction with the index build, reads of `leads` stop too.
+   (The tool samples writes only. This part is how Postgres locks work, not something this run measured.)
+3. **The safe version takes 2.7 times longer and nobody notices.** The rewrite is slower end to end, and every write
+   kept going. The same codebase already did this right in an earlier migration on `messages`, so the fix is a
+   rule that every migration follows, not knowledge someone has.
+
 ## How it measures
 
 - Writers run your `--write` statement in a loop (`--writers 4`), each on its own connection.
