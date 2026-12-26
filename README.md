@@ -1,5 +1,7 @@
 # pg-lockcheck
 
+[![ci](https://github.com/Kage7047/pg-lockcheck/actions/workflows/ci.yml/badge.svg)](https://github.com/Kage7047/pg-lockcheck/actions/workflows/ci.yml)
+
 Does this Postgres migration block writes? Linters answer from rules. pg-lockcheck measures it. It runs the
 migration on a throwaway server holding your schema and data, while writers hammer the table, and reports how
 long any write sat waiting for a lock.
